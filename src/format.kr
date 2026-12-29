@@ -1,0 +1,272 @@
+import "colors"
+import Color from "colors"
+import "std/clock"
+
+/// Output format for log lines.
+pub enum Format {
+    Text
+    Json
+}
+
+/// Terminal colors used when `Format.Text` has color enabled.
+pub struct Palette {
+    pub timestamp: Color
+    pub debug: Color
+    pub info: Color
+    pub warn: Color
+    pub error: Color
+    pub key: Color
+
+    /// Balanced default colors for dark and light terminals.
+    pub fn default() -> Palette {
+        return Palette(
+            timestamp: colors.rgb(128, 134, 145),
+            debug: colors.rgb(96, 165, 250),
+            info: colors.rgb(74, 222, 128),
+            warn: colors.rgb(250, 204, 21),
+            error: colors.rgb(248, 113, 113),
+            key: colors.rgb(148, 163, 184),
+        )
+    }
+
+    fn color_for(&self, level: &Level) -> &Color from self {
+        return when level {
+            Debug { &self.debug }
+            Info { &self.info }
+            Warn { &self.warn }
+            Error { &self.error }
+        }
+    }
+}
+
+/// A single structured log record ready to be formatted.
+pub struct Record {
+    pub time_ms: int?
+    pub level: Level
+    pub message: str
+    pub fields: [Field]
+}
+
+/// Merges `base` and `extra` fields, preserving order and letting later entries
+/// override earlier ones with the same key.
+pub fn merge_fields(base: &[Field], extra: &[Field]) -> [Field] {
+    let mut out: [Field] = []
+    out.reserve(base.len() + extra.len())
+    for field in base {
+        upsert_field(&mut out, field)
+    }
+    for field in extra {
+        upsert_field(&mut out, field)
+    }
+    return out
+}
+
+fn upsert_field(out: &mut [Field], field: &Field) {
+    let mut i = 0usize
+    while i < out.len() {
+        if out[i].key == field.key {
+            out[i] = field.copy()
+            return
+        }
+        i += 1
+    }
+    out.push(field.copy())
+}
+
+/// Formats a record as a human-readable logfmt-style line.
+pub fn format_text(record: &Record, use_color: bool, palette: &Palette) -> str {
+    let mut out = str("")
+    out.reserve(96)
+
+    if let ms = record.time_ms {
+        let ts = clock.iso_text(ms)
+        if use_color {
+            out.push_str(&palette.timestamp.paint(&ts))
+        } else {
+            out.push_str(&ts)
+        }
+        out.push(' ')
+    }
+
+    let badge = record.level.padded_label()
+    if use_color {
+        let color = palette.color_for(&record.level)
+        out.push_str(&color.paint(badge))
+    } else {
+        out.push_str(badge)
+    }
+
+    if !record.message.is_empty() {
+        out.push(' ')
+        push_sanitized_message(&mut out, &record.message)
+    }
+
+    for field in &record.fields {
+        out.push(' ')
+        let key_text = format_text_atom(&field.key)
+        if use_color {
+            out.push_str(&palette.key.paint(&key_text))
+        } else {
+            out.push_str(&key_text)
+        }
+        out.push('=')
+        push_text_value(&mut out, &field.value)
+    }
+
+    return out
+}
+
+/// Formats a record as a single-line JSON object (NDJSON).
+pub fn format_json(record: &Record) -> str {
+    let mut out = str("{")
+    out.reserve(128)
+    let mut first = true
+
+    if let ms = record.time_ms {
+        first = false
+        out.push_str("\"time\":")
+        push_json_string(&mut out, &clock.iso_text(ms))
+    }
+
+    if !first {
+        out.push(',')
+    }
+    out.push_str("\"level\":")
+    push_json_string(&mut out, record.level.lower())
+
+    out.push_str(",\"msg\":")
+    push_json_string(&mut out, &record.message)
+
+    for field in &record.fields {
+        out.push(',')
+        push_json_string(&mut out, &field.key)
+        out.push(':')
+        push_json_value(&mut out, &field.value)
+    }
+
+    out.push('}')
+    return out
+}
+
+fn push_sanitized_message(out: &mut str, text: &str) {
+    let mut has_ctrl = false
+    for b in text.bytes() {
+        if b < 0x20 || b == 0x7f {
+            has_ctrl = true
+            break
+        }
+    }
+    if !has_ctrl {
+        out.push_str(text)
+        return
+    }
+    for b in text.bytes() {
+        if b == '\n' {
+            out.push_str("\\n")
+        } else if b == '\r' {
+            out.push_str("\\r")
+        } else if b == '\t' {
+            out.push_str("\\t")
+        } else if b < 0x20 || b == 0x7f {
+            out.push_str(&f"\\x{b:02x}")
+        } else {
+            out.push(b as char)
+        }
+    }
+}
+
+fn needs_text_quotes(text: &str) -> bool {
+    if text.is_empty() {
+        return true
+    }
+    for b in text.bytes() {
+        if b <= 0x20 || b == '"' || b == '=' || b == '\\' || b == 0x7f {
+            return true
+        }
+    }
+    return false
+}
+
+fn format_text_atom(text: &str) -> str {
+    if !needs_text_quotes(text) {
+        return text.copy()
+    }
+    let mut out = str("")
+    push_json_string(&mut out, text)
+    return out
+}
+
+fn push_text_value(out: &mut str, value: &Value) {
+    when value {
+        Text(s) {
+            if needs_text_quotes(s) {
+                push_json_string(out, s)
+            } else {
+                out.push_str(s)
+            }
+        }
+        Int(n) { out.push_str(&f"{n}") }
+        Float(n) { out.push_str(&f"{n}") }
+        Bool(b) { out.push_str(b ? "true" : "false") }
+        Null { out.push_str("null") }
+    }
+}
+
+fn push_json_value(out: &mut str, value: &Value) {
+    when value {
+        Text(s) { push_json_string(out, s) }
+        Int(n) { out.push_str(&f"{n}") }
+        Float(n) {
+            if n.is_finite() {
+                out.push_str(&f"{n}")
+            } else {
+                out.push_str("null")
+            }
+        }
+        Bool(b) { out.push_str(b ? "true" : "false") }
+        Null { out.push_str("null") }
+    }
+}
+
+fn push_json_string(out: &mut str, text: &str) {
+    out.push('"')
+    let bytes = text.bytes()
+    let mut start = 0usize
+    let mut i = 0usize
+    while i < bytes.len() {
+        let b = bytes[i]
+        let needs_escape = b == '"' || b == '\\' || b < 0x20
+        if needs_escape {
+            if i > start {
+                if let chunk = text.slice(start, i) {
+                    out.push_str(chunk)
+                }
+            }
+            if b == '"' {
+                out.push_str("\\\"")
+            } else if b == '\\' {
+                out.push_str("\\\\")
+            } else if b == '\n' {
+                out.push_str("\\n")
+            } else if b == '\r' {
+                out.push_str("\\r")
+            } else if b == '\t' {
+                out.push_str("\\t")
+            } else if b == 0x08 {
+                out.push_str("\\b")
+            } else if b == 0x0c {
+                out.push_str("\\f")
+            } else {
+                out.push_str(&f"\\u00{b:02x}")
+            }
+            start = i + 1
+        }
+        i += 1
+    }
+    if start < bytes.len() {
+        if let tail = text.slice(start, bytes.len()) {
+            out.push_str(tail)
+        }
+    }
+    out.push('"')
+}

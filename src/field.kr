@@ -1,0 +1,64 @@
+/// Typed value attached to a structured log field.
+pub enum Value {
+    Text(str)
+    Int(int)
+    Float(float)
+    Bool(bool)
+    Null
+}
+
+/// A single key-value pair attached to a log record or logger context.
+pub struct Field {
+    pub key: str
+    pub value: Value
+
+    /// Creates a string field.
+    pub fn text(key: &str, value: &str) -> Field {
+        return Field(key: key.copy(), value: Value.Text(value.copy()))
+    }
+
+    /// Creates an integer field.
+    pub fn int(key: &str, value: int) -> Field {
+        return Field(key: key.copy(), value: Value.Int(value))
+    }
+
+    /// Creates a floating-point field.
+    pub fn float(key: &str, value: float) -> Field {
+        return Field(key: key.copy(), value: Value.Float(value))
+    }
+
+    /// Creates a boolean field.
+    pub fn bool(key: &str, value: bool) -> Field {
+        return Field(key: key.copy(), value: Value.Bool(value))
+    }
+
+    /// Creates a null field.
+    pub fn null(key: &str) -> Field {
+        return Field(key: key.copy(), value: Value.Null)
+    }
+}
+
+/// Shorthand for `Field.text(key, value)`.
+pub fn text(key: &str, value: &str) -> Field {
+    return Field.text(key, value)
+}
+
+/// Shorthand for `Field.int(key, value)`.
+pub fn num(key: &str, value: int) -> Field {
+    return Field.int(key, value)
+}
+
+/// Shorthand for `Field.float(key, value)`.
+pub fn decimal(key: &str, value: float) -> Field {
+    return Field.float(key, value)
+}
+
+/// Shorthand for `Field.bool(key, value)`.
+pub fn flag(key: &str, value: bool) -> Field {
+    return Field.bool(key, value)
+}
+
+/// Shorthand for `Field.null(key)`.
+pub fn empty(key: &str) -> Field {
+    return Field.null(key)
+}

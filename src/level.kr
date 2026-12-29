@@ -1,0 +1,70 @@
+/// Severity level of a log entry, ordered from most verbose to most severe.
+pub enum Level {
+    Debug
+    Info
+    Warn
+    Error
+
+    /// Numeric order of the level: Debug = 0, Info = 1, Warn = 2, Error = 3.
+    pub fn rank(&self) -> int {
+        return when self {
+            Debug { 0 }
+            Info { 1 }
+            Warn { 2 }
+            Error { 3 }
+        }
+    }
+
+    /// Uppercase name used in text logs, such as `"INFO"`.
+    pub fn label(&self) -> &str {
+        return when self {
+            Debug { "DEBUG" }
+            Info { "INFO" }
+            Warn { "WARN" }
+            Error { "ERROR" }
+        }
+    }
+
+    /// Padded 5-character label for aligned text columns.
+    pub fn padded_label(&self) -> &str {
+        return when self {
+            Debug { "DEBUG" }
+            Info { "INFO " }
+            Warn { "WARN " }
+            Error { "ERROR" }
+        }
+    }
+
+    /// Lowercase name used in JSON logs, such as `"info"`.
+    pub fn lower(&self) -> &str {
+        return when self {
+            Debug { "debug" }
+            Info { "info" }
+            Warn { "warn" }
+            Error { "error" }
+        }
+    }
+
+    /// Returns `true` if a logger at `self` should emit a message at `message_level`.
+    pub fn allows(&self, message_level: &Level) -> bool {
+        return message_level.rank() >= self.rank()
+    }
+
+    /// Parses a level name case-insensitively (`debug`, `info`, `warn`, `warning`, `error`).
+    pub fn parse(text: &str) -> Level? {
+        let clean = text.trim().to_lower()
+        return when clean {
+            "debug" { Level.Debug }
+            "info" { Level.Info }
+            "warn" | "warning" { Level.Warn }
+            "error" | "err" { Level.Error }
+            _ { none }
+        }
+    }
+}
+
+impl Debug for Level {
+    fn string(&self) -> str {
+        return self.label().copy()
+    }
+}

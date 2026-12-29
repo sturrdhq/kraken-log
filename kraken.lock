@@ -1,0 +1,9 @@
+# Written by kraken. Keep it in git, and change kraken.toml instead.
+format = 1
+
+[[library]]
+git = "github.com/sturrdhq/kraken-colors"
+version = "1.0.0"
+commit = "7ce055894717dd1b012b79dac26d80aaafc49f7f"
+checksum = "sha256:5577bab70a1868351b68ab8ec1f2683ae357e65096fcfab7596961a178c881ea"
+uses = []

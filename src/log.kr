@@ -1,0 +1,356 @@
+import "std/clock"
+import "std/fs"
+import "std/os"
+import "std/sync"
+import Mutex from "std/sync"
+
+enum Target {
+    Stderr
+    Stdout
+    File(fs.File)
+    Buffer([str])
+    Callback(fn(&str))
+    Silent
+}
+
+struct SinkState {
+    target: Target
+    write_errors: int
+    last_error: str?
+
+    fn write_line(&mut self, line: &str) {
+        when &mut self.target {
+            Stderr { os.eprint(line) }
+            Stdout { print(line) }
+            File(file) {
+                let with_nl = f"{line}\n"
+                file.write_str(&with_nl) else err {
+                    self.write_errors += 1
+                    self.last_error = err
+                }
+            }
+            Buffer(lines) { lines.push(line.copy()) }
+            Callback(writer) { writer(line) }
+            Silent {}
+        }
+    }
+
+    fn sync_file(&mut self) fails str {
+        when &mut self.target {
+            File(file) { try file.sync() }
+            Stderr {}
+            Stdout { os.flush() }
+            Buffer(_) {}
+            Callback(_) {}
+            Silent {}
+        }
+    }
+}
+
+/// A leveled, structured logger that is safe to share across tasks.
+pub struct Logger {
+    min_level: Level
+    out_format: Format
+    use_color: bool
+    show_time: bool
+    fixed_time_ms: int?
+    palette: Palette
+    base_fields: [Field]
+    sink: Mutex[SinkState]
+
+    /// Creates a logger writing `Level.Info` and above as text to stderr.
+    pub fn new() -> Logger {
+        return from_target(Target.Stderr)
+    }
+
+    /// Creates a logger writing to stdout.
+    pub fn stdout() -> Logger {
+        return from_target(Target.Stdout)
+    }
+
+    /// Creates an in-memory logger that stores every formatted line.
+    /// Read captured lines back with `.lines()`.
+    pub fn buffer() -> Logger {
+        return from_target(Target.Buffer([]))
+    }
+
+    /// Creates a logger that discards all output.
+    pub fn silent() -> Logger {
+        return from_target(Target.Silent)
+    }
+
+    /// Creates a logger that appends lines to a file on disk.
+    pub fn file(path: &str) -> Logger fails str {
+        let opened = try fs.open_append(path)
+        return from_target(Target.File(opened))
+    }
+
+    /// Creates a logger that passes each formatted line to `writer`.
+    pub fn custom(writer: fn(&str)) -> Logger {
+        return from_target(Target.Callback(writer))
+    }
+
+    /// Sets the minimum level that this logger emits.
+    pub fn level(self, level: Level) -> Logger {
+        let mut next = self
+        next.min_level = level
+        return next
+    }
+
+    /// Reads the minimum level from an environment variable if it is set and valid.
+    pub fn level_from_env(self, env_var: &str) -> Logger {
+        let mut next = self
+        if let raw = os.env(env_var) {
+            if let parsed = Level.parse(&raw) {
+                next.min_level = parsed
+            }
+        }
+        return next
+    }
+
+    /// Sets the output format (`Format.Text` or `Format.Json`).
+    pub fn format(self, format: Format) -> Logger {
+        let mut next = self
+        next.out_format = format
+        return next
+    }
+
+    /// Explicitly turns ANSI color output on or off (applies to `Format.Text`).
+    pub fn color(self, enabled: bool) -> Logger {
+        let mut next = self
+        next.use_color = enabled
+        return next
+    }
+
+    /// Enables color unless `NO_COLOR` is set or `TERM` is `"dumb"`.
+    pub fn auto_color(self) -> Logger {
+        let mut next = self
+        next.use_color = should_use_color()
+        return next
+    }
+
+    /// Sets a custom color palette for `Format.Text`.
+    pub fn palette(self, palette: Palette) -> Logger {
+        let mut next = self
+        next.palette = palette
+        return next
+    }
+
+    /// Enables or disables UTC timestamps on log lines.
+    pub fn timestamps(self, enabled: bool) -> Logger {
+        let mut next = self
+        next.show_time = enabled
+        return next
+    }
+
+    /// Uses a fixed Unix timestamp in milliseconds (helpful in tests).
+    pub fn fixed_time(self, unix_ms: int) -> Logger {
+        let mut next = self
+        next.show_time = true
+        next.fixed_time_ms = unix_ms
+        return next
+    }
+
+    /// Attaches default context fields to this logger during setup.
+    pub fn with_fields(self, fields: &[Field]) -> Logger {
+        let mut next = self
+        next.base_fields = merge_fields(&next.base_fields, fields)
+        return next
+    }
+
+    /// Creates a child logger with additional context fields sharing the same output sink.
+    pub fn with(&self, fields: &[Field]) -> Logger {
+        return Logger(
+            min_level: self.min_level.copy(),
+            out_format: self.out_format.copy(),
+            use_color: self.use_color,
+            show_time: self.show_time,
+            fixed_time_ms: self.fixed_time_ms,
+            palette: self.palette.copy(),
+            base_fields: merge_fields(&self.base_fields, fields),
+            sink: self.sink.share(),
+        )
+    }
+
+    /// Creates a child logger with a different minimum level sharing the same output sink.
+    pub fn with_level(&self, level: Level) -> Logger {
+        return Logger(
+            min_level: level,
+            out_format: self.out_format.copy(),
+            use_color: self.use_color,
+            show_time: self.show_time,
+            fixed_time_ms: self.fixed_time_ms,
+            palette: self.palette.copy(),
+            base_fields: self.base_fields.copy(),
+            sink: self.sink.share(),
+        )
+    }
+
+    /// Returns a handle to the same logger that can be moved into another task.
+    pub fn share(&self) -> Logger {
+        return Logger(
+            min_level: self.min_level.copy(),
+            out_format: self.out_format.copy(),
+            use_color: self.use_color,
+            show_time: self.show_time,
+            fixed_time_ms: self.fixed_time_ms,
+            palette: self.palette.copy(),
+            base_fields: self.base_fields.copy(),
+            sink: self.sink.share(),
+        )
+    }
+
+    /// Returns `true` if messages at `level` will be emitted.
+    pub fn allows(&self, level: &Level) -> bool {
+        return self.min_level.allows(level)
+    }
+
+    /// Returns the logger's current minimum level.
+    pub fn min_level(&self) -> Level {
+        return self.min_level.copy()
+    }
+
+    /// Returns whether ANSI colors are enabled.
+    pub fn is_color(&self) -> bool {
+        return self.use_color
+    }
+
+    /// Formats a line using this logger's settings without writing it to the sink.
+    pub fn format_line(&self, level: Level, message: &str, fields: &[Field]) -> str {
+        let time_ms = if self.show_time {
+            self.fixed_time_ms else clock.now_ms()
+        } else {
+            none
+        }
+        let record = Record(
+            time_ms: time_ms,
+            level: level,
+            message: message.copy(),
+            fields: merge_fields(&self.base_fields, fields),
+        )
+        return when self.out_format {
+            Text { format_text(&record, self.use_color, &self.palette) }
+            Json { format_json(&record) }
+        }
+    }
+
+    /// Writes a structured entry at `level` if allowed by the minimum level.
+    pub fn log(&self, level: Level, message: &str, fields: &[Field]) {
+        if !self.min_level.allows(&level) {
+            return
+        }
+        let line = self.format_line(level, message, fields)
+        self.sink.update(|state| state.write_line(&line))
+    }
+
+    /// Logs a debug message without extra fields.
+    pub fn debug(&self, message: &str) {
+        self.log(Level.Debug, message, &[])
+    }
+
+    /// Logs an info message without extra fields.
+    pub fn info(&self, message: &str) {
+        self.log(Level.Info, message, &[])
+    }
+
+    /// Logs a warning message without extra fields.
+    pub fn warn(&self, message: &str) {
+        self.log(Level.Warn, message, &[])
+    }
+
+    /// Logs an error message without extra fields.
+    pub fn error(&self, message: &str) {
+        self.log(Level.Error, message, &[])
+    }
+
+    /// Logs a debug message with structured fields.
+    pub fn debug_with(&self, message: &str, fields: &[Field]) {
+        self.log(Level.Debug, message, fields)
+    }
+
+    /// Logs an info message with structured fields.
+    pub fn info_with(&self, message: &str, fields: &[Field]) {
+        self.log(Level.Info, message, fields)
+    }
+
+    /// Logs a warning message with structured fields.
+    pub fn warn_with(&self, message: &str, fields: &[Field]) {
+        self.log(Level.Warn, message, fields)
+    }
+
+    /// Logs an error message with structured fields.
+    pub fn error_with(&self, message: &str, fields: &[Field]) {
+        self.log(Level.Error, message, fields)
+    }
+
+    /// Returns captured lines if this logger uses `Logger.buffer()`.
+    pub fn lines(&self) -> [str] {
+        return self.sink.with_lock(|state| {
+            return when &state.target {
+                Buffer(lines) { lines.copy() }
+                Stderr { [] }
+                Stdout { [] }
+                File(_) { [] }
+                Callback(_) { [] }
+                Silent { [] }
+            }
+        })
+    }
+
+    /// Clears captured lines if this logger uses `Logger.buffer()`.
+    pub fn clear(&self) {
+        self.sink.update(|state| {
+            when &mut state.target {
+                Buffer(lines) { lines.clear() }
+                Stderr {}
+                Stdout {}
+                File(_) {}
+                Callback(_) {}
+                Silent {}
+            }
+        })
+    }
+
+    /// Flushes stdout or syncs an open log file to disk.
+    pub fn sync(&self) fails str {
+        try self.sink.with_lock(|state| try state.sync_file())
+    }
+
+    /// Returns how many file-write errors occurred on this sink.
+    pub fn write_errors(&self) -> int {
+        return self.sink.with_lock(|state| state.write_errors)
+    }
+
+    /// Returns the most recent file-write error message, if any.
+    pub fn last_error(&self) -> str? {
+        return self.sink.with_lock(|state| state.last_error.copy())
+    }
+}
+
+fn from_target(target: Target) -> Logger {
+    let state = SinkState(target: target, write_errors: 0, last_error: none)
+    return Logger(
+        min_level: Level.Info,
+        out_format: Format.Text,
+        use_color: false,
+        show_time: true,
+        fixed_time_ms: none,
+        palette: Palette.default(),
+        base_fields: [],
+        sink: sync.mutex(state),
+    )
+}
+
+fn should_use_color() -> bool {
+    if let no_color = os.env("NO_COLOR") {
+        if !no_color.is_empty() {
+            return false
+        }
+    }
+    if let term = os.env("TERM") {
+        if term == "dumb" {
+            return false
+        }
+    }
+    return true
+}

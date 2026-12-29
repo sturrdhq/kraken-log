@@ -1,0 +1,33 @@
+import "log"
+import { Field, Format, Level, Logger } from "log"
+
+fn main() {
+    let text_log = Logger.stdout().level(Level.Debug).color(true)
+    text_log.debug("loading configuration")
+    text_log.info_with(
+        "server listening",
+        &[
+            Field.text("host", "127.0.0.1"),
+            Field.int("port", 8080),
+        ],
+    )
+
+    let req_log = text_log.with(
+        &[
+            log.text("request_id", "req-42"),
+            log.text("method", "POST"),
+        ],
+    )
+    req_log.warn_with("slow query", &[log.decimal("ms", 184.5), log.flag("cached", false)])
+    req_log.error_with("upstream timeout", &[log.num("status", 504)])
+
+    let json_log = Logger.stdout().format(Format.Json).level(Level.Info)
+    json_log.info_with(
+        "structured event",
+        &[
+            log.text("service", "billing"),
+            log.num("items", 3),
+            log.flag("ok", true),
+        ],
+    )
+}

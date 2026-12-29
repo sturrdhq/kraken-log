@@ -1,0 +1,268 @@
+import "colors"
+import "log"
+import { Field, Format, Level, Logger, Palette } from "log"
+import "std/fs"
+import "std/json"
+import "std/path"
+import "std/sync"
+
+fn jstr(obj: &json.Json, key: &str) -> str {
+    let val = obj.get(key) else { return str("") }
+    return (val.as_str() else "").copy()
+}
+
+fn jint(obj: &json.Json, key: &str) -> int {
+    let val = obj.get(key) else { return 0 }
+    return val.as_int() else 0
+}
+
+fn jnum(obj: &json.Json, key: &str) -> float {
+    let val = obj.get(key) else { return 0.0 }
+    return val.as_num() else 0.0
+}
+
+fn jbool(obj: &json.Json, key: &str) -> bool? {
+    let val = obj.get(key) else { return none }
+    return val.as_bool()
+}
+
+fn jnull(obj: &json.Json, key: &str) -> bool {
+    let val = obj.get(key) else { return false }
+    return val.is_null()
+}
+
+test "level ordering and parsing" {
+    assert(Level.Debug.rank() < Level.Info.rank())
+    assert(Level.Info.rank() < Level.Warn.rank())
+    assert(Level.Warn.rank() < Level.Error.rank())
+
+    assert(Level.Info.allows(&Level.Info))
+    assert(Level.Info.allows(&Level.Error))
+    assert(!Level.Info.allows(&Level.Debug))
+
+    assert((Level.parse("debug") else Level.Error) == Level.Debug)
+    assert((Level.parse("  INFO ") else Level.Error) == Level.Info)
+    assert((Level.parse("Warning") else Level.Error) == Level.Warn)
+    assert((Level.parse("err") else Level.Info) == Level.Error)
+    assert(Level.parse("verbose").is_none())
+}
+
+test "level filtering emits only messages at or above min level" {
+    let logger = Logger.buffer().level(Level.Warn).timestamps(false)
+    logger.debug("hidden debug")
+    logger.info("hidden info")
+    logger.warn("visible warn")
+    logger.error("visible error")
+
+    let lines = logger.lines()
+    assert(lines.len() == 2)
+    assert(lines[0] == "WARN  visible warn")
+    assert(lines[1] == "ERROR visible error")
+
+    logger.clear()
+    assert(logger.lines().is_empty())
+}
+
+test "text formatting with timestamps fields and quoting" {
+    let logger = Logger.buffer().level(Level.Debug).fixed_time(0)
+    logger.info_with(
+        "request done",
+        &[
+            Field.text("method", "GET"),
+            Field.text("note", "hello \"world\""),
+            Field.text("empty", ""),
+            Field.int("status", 200),
+            Field.float("ms", 12.5),
+            Field.bool("ok", true),
+            Field.null("err"),
+        ],
+    )
+
+    let lines = logger.lines()
+    assert(lines.len() == 1)
+    assert(
+        lines[0] ==
+            "1970-01-01T00:00:00.000Z INFO  request done method=GET note=\"hello \\\"world\\\"\" empty=\"\" status=200 ms=12.5 ok=true err=null",
+    )
+}
+
+test "text formatting sanitizes newlines in messages" {
+    let logger = Logger.buffer().timestamps(false)
+    logger.warn("line one\nline two\tindented")
+    let lines = logger.lines()
+    assert(lines.len() == 1)
+    assert(lines[0] == "WARN  line one\\nline two\\tindented")
+}
+
+test "colored text uses kraken-colors escape codes" {
+    let custom = Palette(
+        timestamp: colors.rgb(10, 20, 30),
+        debug: colors.rgb(1, 2, 3),
+        info: colors.rgb(4, 5, 6),
+        warn: colors.rgb(7, 8, 9),
+        error: colors.rgb(200, 10, 10),
+        key: colors.rgb(50, 60, 70),
+    )
+    let logger = Logger.buffer().color(true).palette(custom).fixed_time(0)
+    logger.error_with("boom", &[log.text("code", "E1")])
+
+    let lines = logger.lines()
+    assert(lines.len() == 1)
+    assert(lines[0].contains("\u{1b}[38;2;10;20;30m1970-01-01T00:00:00.000Z\u{1b}[0m"))
+    assert(lines[0].contains("\u{1b}[38;2;200;10;10mERROR\u{1b}[0m"))
+    assert(lines[0].contains("\u{1b}[38;2;50;60;70mcode\u{1b}[0m=E1"))
+}
+
+test "json output is valid json and handles special values" {
+    let logger = Logger.buffer().format(Format.Json).fixed_time(1000)
+    logger.info_with(
+        "say \"hi\"\nnow",
+        &[
+            log.text("path", "C:\\tmp\\a"),
+            log.num("status", 201),
+            log.decimal("ratio", 0.5),
+            log.decimal("bad", float.nan),
+            log.flag("cached", false),
+            log.empty("trace"),
+        ],
+    )
+
+    let lines = logger.lines()
+    assert(lines.len() == 1)
+
+    let parsed: json.Json = json.parse(&lines[0]) else err {
+        assert(false, f"invalid json: {err}")
+        return
+    }
+    assert(jstr(&parsed, "time") == "1970-01-01T00:00:01.000Z")
+    assert(jstr(&parsed, "level") == "info")
+    assert(jstr(&parsed, "msg") == "say \"hi\"\nnow")
+    assert(jstr(&parsed, "path") == "C:\\tmp\\a")
+    assert(jint(&parsed, "status") == 201)
+    assert(jnum(&parsed, "ratio") == 0.5)
+    assert(jnull(&parsed, "bad"))
+    assert(!(jbool(&parsed, "cached") else true))
+    assert(jnull(&parsed, "trace"))
+}
+
+test "child loggers share sink merge context and override duplicate keys" {
+    let root = Logger
+        .buffer()
+        .format(Format.Json)
+        .timestamps(false)
+        .with_fields(
+            &[
+                log.text("service", "api"),
+                log.text("env", "prod"),
+            ],
+        )
+    let req = root.with(
+        &[
+            log.text("request_id", "r-7"),
+            log.text("service", "worker"),
+        ],
+    )
+
+    root.info("root event")
+    req.info_with("child event", &[log.text("request_id", "r-8")])
+
+    let lines = root.lines()
+    assert(lines.len() == 2)
+
+    let first: json.Json = json.parse(&lines[0]) else _ {
+        assert(false)
+        return
+    }
+    assert(jstr(&first, "service") == "api")
+    assert(jstr(&first, "env") == "prod")
+    assert(first.get("request_id").is_none())
+
+    let second: json.Json = json.parse(&lines[1]) else _ {
+        assert(false)
+        return
+    }
+    assert(jstr(&second, "service") == "worker")
+    assert(jstr(&second, "env") == "prod")
+    assert(jstr(&second, "request_id") == "r-8")
+}
+
+test "child with_level overrides threshold without changing parent" {
+    let root = Logger.buffer().level(Level.Error).timestamps(false)
+    let verbose = root.with_level(Level.Debug)
+
+    root.debug("ignored")
+    verbose.debug("shown")
+
+    let lines = root.lines()
+    assert(lines.len() == 1)
+    assert(lines[0] == "DEBUG shown")
+}
+
+test "file logger writes and syncs to disk" {
+    let dir = fs.make_temp_dir() else err {
+        assert(false, f"temp dir failed: {err}")
+        return
+    }
+    let log_path = path.join(&dir, "app.log")
+    let logger = Logger.file(&log_path) else err {
+        fs.remove_all(&dir) else _ {}
+        assert(false, f"file logger failed: {err}")
+        return
+    }
+    let logger = logger.timestamps(false)
+    logger.info("first")
+    logger.error_with("second", &[log.num("code", 500)])
+    logger.sync() else err {
+        fs.remove_all(&dir) else _ {}
+        assert(false, f"sync failed: {err}")
+        return
+    }
+    assert(logger.write_errors() == 0)
+
+    let content = fs.read_file(&log_path) else ""
+    fs.remove_all(&dir) else _ {}
+    assert(content == "INFO  first\nERROR second code=500\n")
+}
+
+test "silent and custom callback targets" {
+    let silent = Logger.silent().level(Level.Debug)
+    silent.error("never emitted")
+    assert(silent.lines().is_empty())
+
+    let seen = sync.mutex(0)
+    let seen_copy = seen.share()
+    let custom = Logger
+        .custom(|line| {
+            if line.contains("ping") {
+                seen_copy.update(|n| *n += 1)
+            }
+        })
+        .timestamps(false)
+    custom.info("ping")
+    custom.info("pong")
+    assert(seen.with_lock(|n| *n) == 1)
+}
+
+test "shared logger is safe across concurrent tasks" {
+    let logger = Logger.buffer().format(Format.Json).timestamps(false)
+    let mut tasks: [sync.Task[void]] = []
+    for worker in 0..4 {
+        let task_log = logger.with(&[log.num("worker", worker)])
+        tasks.push(sync.spawn(|| {
+            for step in 0..25 {
+                task_log.info_with("tick", &[log.num("step", step)])
+            }
+        }))
+    }
+    sync.wait_each(tasks)
+
+    let lines = logger.lines()
+    assert(lines.len() == 100)
+    for line in &lines {
+        let parsed: json.Json = json.parse(line) else err {
+            assert(false, f"corrupted line: {err}")
+            return
+        }
+        assert(jstr(&parsed, "msg") == "tick")
+    }
+}

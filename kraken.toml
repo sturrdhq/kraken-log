@@ -1,0 +1,8 @@
+[package]
+name = "log"
+version = "0.1.0"
+edition = "2026"
+kraken = "0.7"
+
+[dependencies]
+colors = { git = "github.com/sturrdhq/kraken-colors", version = "1.0.0" }
