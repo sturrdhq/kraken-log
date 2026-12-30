@@ -1,3 +1,5 @@
+import "std/json" as jmod
+
 /// Typed value attached to a structured log field.
 pub enum Value {
     Text(str)
@@ -8,9 +10,26 @@ pub enum Value {
 }
 
 /// A single key-value pair attached to a log record or logger context.
+///
+/// ```kraken
+/// import "log"
+///
+/// let logger = log.new()
+/// logger.info_with("request", &[
+///     log.kv("method", "GET"),
+///     log.kv("status", 200),
+///     log.kv("ok", true),
+/// ])
+/// ```
 pub struct Field {
     pub key: str
     pub value: Value
+
+    /// Creates a field from any Kraken value (`str`, `int`, `float`, `bool`, `none`,
+    /// or any struct/list serialized as JSON).
+    pub fn kv[T](key: &str, value: T) -> Field {
+        return kv(key, value)
+    }
 
     /// Creates a string field.
     pub fn text(key: &str, value: &str) -> Field {
@@ -35,6 +54,32 @@ pub struct Field {
     /// Creates a null field.
     pub fn null(key: &str) -> Field {
         return Field(key: key.copy(), value: Value.Null)
+    }
+}
+
+/// Creates a structured log field from any Kraken value (`str`, `int`, `float`, `bool`,
+/// `none`, structs, or lists).
+///
+/// ```kraken
+/// import "log"
+///
+/// let f1 = log.kv("port", 8080)
+/// let f2 = log.kv("host", "127.0.0.1")
+/// let f3 = log.kv("tls", true)
+/// ```
+pub fn kv[T](key: &str, value: T) -> Field {
+    let raw = jmod.stringify(&value)
+    let parsed = jmod.parse(&raw) else _ {
+        return Field.text(key, &raw)
+    }
+    return when parsed {
+        Null { Field.null(key) }
+        Bool(b) { Field.bool(key, b) }
+        Int(n) { Field.int(key, n) }
+        BigInt(_) { Field.text(key, &raw) }
+        Num(n) { Field.float(key, n) }
+        Str(s) { Field.text(key, &s) }
+        Array(_) | Object(_) { Field.text(key, &raw) }
     }
 }
 

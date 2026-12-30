@@ -266,3 +266,29 @@ test "shared logger is safe across concurrent tasks" {
         assert(jstr(&parsed, "msg") == "tick")
     }
 }
+
+test "v0.2 everyday helpers: kv, with_kv, buffer, json, and debug_mode" {
+    let logger = log.buffer().debug_mode().timestamps(false)
+    let child = logger.with_kv("service", "api").with_kv("port", 8080)
+    child.debug("booting")
+    let no_err: int? = none
+    child.info_with("handled", &[log.kv("ok", true), log.kv("ms", 12.5), log.kv("err", no_err)])
+
+    let lines = logger.lines()
+    assert(lines.len() == 2)
+    assert(lines[0] == "DEBUG booting service=api port=8080")
+    assert(lines[1] == "INFO  handled service=api port=8080 ok=true ms=12.5 err=null")
+
+    let json_logger = log.buffer().json().fixed_time(0)
+    json_logger.warn_with("slow", &[Field.kv("rows", 42), Field.kv("table", "users")])
+    let jlines = json_logger.lines()
+    assert(jlines.len() == 1)
+    let parsed = json.parse(&jlines[0]) else err {
+        assert(false, f"invalid json: {err}")
+        return
+    }
+    assert(jstr(&parsed, "level") == "warn")
+    assert(jstr(&parsed, "msg") == "slow")
+    assert(jint(&parsed, "rows") == 42)
+    assert(jstr(&parsed, "table") == "users")
+}

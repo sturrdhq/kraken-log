@@ -48,6 +48,17 @@ struct SinkState {
 }
 
 /// A leveled, structured logger that is safe to share across tasks.
+///
+/// ```kraken
+/// import "log"
+///
+/// let logger = log.new()
+/// logger.info("server started")
+/// logger.info_with("listening", &[log.kv("port", 8080)])
+///
+/// let req = logger.with_kv("request_id", "req-42")
+/// req.warn("slow query")
+/// ```
 pub struct Logger {
     min_level: Level
     out_format: Format
@@ -115,6 +126,21 @@ pub struct Logger {
         return next
     }
 
+    /// Switches this logger to single-line JSON (NDJSON) output.
+    pub fn json(self) -> Logger {
+        return self.format(Format.Json)
+    }
+
+    /// Switches this logger to human-readable text output.
+    pub fn text(self) -> Logger {
+        return self.format(Format.Text)
+    }
+
+    /// Enables `Level.Debug` messages on this logger.
+    pub fn debug_mode(self) -> Logger {
+        return self.level(Level.Debug)
+    }
+
     /// Explicitly turns ANSI color output on or off (applies to `Format.Text`).
     pub fn color(self, enabled: bool) -> Logger {
         let mut next = self
@@ -170,6 +196,16 @@ pub struct Logger {
             base_fields: merge_fields(&self.base_fields, fields),
             sink: self.sink.share(),
         )
+    }
+
+    /// Creates a child logger with one additional key-value context field sharing the same sink.
+    ///
+    /// ```kraken
+    /// let req_log = logger.with_kv("request_id", "req-99")
+    /// req_log.info("handled")
+    /// ```
+    pub fn with_kv[T](&self, key: &str, value: T) -> Logger {
+        return self.with(&[kv(key, value)])
     }
 
     /// Creates a child logger with a different minimum level sharing the same output sink.
@@ -325,6 +361,108 @@ pub struct Logger {
     pub fn last_error(&self) -> str? {
         return self.sink.with_lock(|state| state.last_error.copy())
     }
+}
+
+/// Creates a ready-to-use logger writing colored text (`Level.Info` and above) to stderr.
+/// Respects `NO_COLOR` and `TERM=dumb`.
+///
+/// ```kraken
+/// import "log"
+///
+/// let logger = log.new()
+/// logger.info("server started")
+/// ```
+pub fn new() -> Logger {
+    return Logger.new().auto_color()
+}
+
+/// Creates a JSON (NDJSON) logger writing to stdout, ready for production and container logs.
+///
+/// ```kraken
+/// import "log"
+///
+/// let logger = log.json()
+/// logger.info_with("ready", &[log.kv("port", 8080)])
+/// ```
+pub fn json() -> Logger {
+    return Logger.stdout().json()
+}
+
+/// Creates a logger that appends lines to a file on disk.
+///
+/// ```kraken
+/// import "log"
+///
+/// let logger = try log.to_file("app.log")
+/// logger.info("boot complete")
+/// ```
+pub fn to_file(path: &str) -> Logger fails str {
+    return try Logger.file(path)
+}
+
+/// Creates an in-memory logger that stores lines for inspection with `.lines()`.
+///
+/// ```kraken
+/// import "log"
+///
+/// let logger = log.buffer()
+/// logger.info("hello")
+/// assert(logger.lines().len() == 1)
+/// ```
+pub fn buffer() -> Logger {
+    return Logger.buffer()
+}
+
+/// Writes a one-off debug line to stderr without creating a `Logger`.
+pub fn debug(message: &str) {
+    Logger.new().auto_color().level(Level.Debug).debug(message)
+}
+
+/// Writes a one-off info line to stderr without creating a `Logger`.
+///
+/// ```kraken
+/// import "log"
+///
+/// log.info("server started")
+/// ```
+pub fn info(message: &str) {
+    Logger.new().auto_color().info(message)
+}
+
+/// Writes a one-off warning line to stderr without creating a `Logger`.
+pub fn warn(message: &str) {
+    Logger.new().auto_color().warn(message)
+}
+
+/// Writes a one-off error line to stderr without creating a `Logger`.
+pub fn error(message: &str) {
+    Logger.new().auto_color().error(message)
+}
+
+/// Writes a one-off debug line with structured fields to stderr.
+pub fn debug_kv(message: &str, fields: &[Field]) {
+    Logger.new().auto_color().level(Level.Debug).debug_with(message, fields)
+}
+
+/// Writes a one-off info line with structured fields to stderr.
+///
+/// ```kraken
+/// import "log"
+///
+/// log.info_kv("listening", &[log.kv("port", 8080), log.kv("tls", true)])
+/// ```
+pub fn info_kv(message: &str, fields: &[Field]) {
+    Logger.new().auto_color().info_with(message, fields)
+}
+
+/// Writes a one-off warning line with structured fields to stderr.
+pub fn warn_kv(message: &str, fields: &[Field]) {
+    Logger.new().auto_color().warn_with(message, fields)
+}
+
+/// Writes a one-off error line with structured fields to stderr.
+pub fn error_kv(message: &str, fields: &[Field]) {
+    Logger.new().auto_color().error_with(message, fields)
 }
 
 fn from_target(target: Target) -> Logger {
