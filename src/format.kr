@@ -148,30 +148,47 @@ pub fn format_json(record: &Record) -> str {
     return out
 }
 
+/// How many bytes the control character at `i` has, or 0 if there is none. Those from U+0080 to U+009F count too: some
+/// terminals take U+009B as the start of a command, so a text from outside could change what the screen shows.
+fn control_len(bytes: &[u8], i: usize) -> usize {
+    let b = bytes[i]
+    if b < 0x20 || b == 0x7f { return 1 }
+    if b == 0xc2 && i + 1 < bytes.len() && bytes[i + 1] < 0xa0 { return 2 }
+    return 0
+}
+
 fn push_sanitized_message(out: &mut str, text: &str) {
-    let mut has_ctrl = false
-    for b in text.bytes() {
-        if b < 0x20 || b == 0x7f {
-            has_ctrl = true
-            break
+    let bytes = text.bytes()
+    let mut start = 0usize
+    let mut i = 0usize
+    while i < bytes.len() {
+        let size = control_len(bytes, i)
+        if size == 0 {
+            i += 1
+            continue
         }
+        out.push_str(text.slice(start, i) else "")
+        push_control(out, bytes[i + size - 1])
+        i += size
+        start = i
     }
-    if !has_ctrl {
-        out.push_str(text)
-        return
-    }
-    for b in text.bytes() {
-        if b == '\n' {
-            out.push_str("\\n")
-        } else if b == '\r' {
-            out.push_str("\\r")
-        } else if b == '\t' {
-            out.push_str("\\t")
-        } else if b < 0x20 || b == 0x7f {
-            out.push_str(&f"\\x{b:02x}")
-        } else {
-            out.push(b as char)
-        }
+    out.push_str(text.slice(start, bytes.len()) else "")
+}
+
+/// Writes a control character so that it can be read.
+fn push_control(out: &mut str, b: u8) {
+    if b == '\n' {
+        out.push_str("\\n")
+    } else if b == '\r' {
+        out.push_str("\\r")
+    } else if b == '\t' {
+        out.push_str("\\t")
+    } else if b == 0x08 {
+        out.push_str("\\b")
+    } else if b == 0x0c {
+        out.push_str("\\f")
+    } else {
+        out.push_str(f"\\u00{b:02x}")
     }
 }
 
@@ -179,8 +196,10 @@ fn needs_text_quotes(text: &str) -> bool {
     if text.is_empty() {
         return true
     }
-    for b in text.bytes() {
-        if b <= 0x20 || b == '"' || b == '=' || b == '\\' || b == 0x7f {
+    let bytes = text.bytes()
+    for i in 0..bytes.len() {
+        let b = bytes[i]
+        if b == ' ' || b == '"' || b == '=' || b == '\\' || control_len(bytes, i) > 0 {
             return true
         }
     }
@@ -235,38 +254,22 @@ fn push_json_string(out: &mut str, text: &str) {
     let mut i = 0usize
     while i < bytes.len() {
         let b = bytes[i]
-        let needs_escape = b == '"' || b == '\\' || b < 0x20
-        if needs_escape {
-            if i > start {
-                if let chunk = text.slice(start, i) {
-                    out.push_str(chunk)
-                }
-            }
-            if b == '"' {
-                out.push_str("\\\"")
-            } else if b == '\\' {
-                out.push_str("\\\\")
-            } else if b == '\n' {
-                out.push_str("\\n")
-            } else if b == '\r' {
-                out.push_str("\\r")
-            } else if b == '\t' {
-                out.push_str("\\t")
-            } else if b == 0x08 {
-                out.push_str("\\b")
-            } else if b == 0x0c {
-                out.push_str("\\f")
-            } else {
-                out.push_str(&f"\\u00{b:02x}")
-            }
-            start = i + 1
+        let size = b == '"' || b == '\\' ? 1usize : control_len(bytes, i)
+        if size == 0 {
+            i += 1
+            continue
         }
-        i += 1
-    }
-    if start < bytes.len() {
-        if let tail = text.slice(start, bytes.len()) {
-            out.push_str(tail)
+        out.push_str(text.slice(start, i) else "")
+        if b == '"' {
+            out.push_str("\\\"")
+        } else if b == '\\' {
+            out.push_str("\\\\")
+        } else {
+            push_control(out, bytes[i + size - 1])
         }
+        i += size
+        start = i
     }
+    out.push_str(text.slice(start, bytes.len()) else "")
     out.push('"')
 }

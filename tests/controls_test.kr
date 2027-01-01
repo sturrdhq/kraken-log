@@ -1,0 +1,29 @@
+import "log"
+import "std/json"
+
+test "letters next to a control character" {
+    let l = log.buffer().timestamps(false)
+    l.info("Zoë\tçok \u{9b}31m")
+    assert(l.lines()[0] == "INFO  Zoë\\tçok \\u009b31m", l.lines()[0].copy())
+}
+
+test "JSON with every control character can be read again" {
+    let mut text = str("Zoë \"quoted\" back\\slash 日本 ")
+    for b in 0u8..=0x9fu8 { text.push(b as char) }
+    let l = log.buffer().json()
+    l.info_with(&text, &[log.text("k", &text)])
+    let got = json.parse(&l.lines()[0]) else err {
+        assert(false, f"{err}")
+        return
+    }
+    assert(field(&got, "msg") == text)
+    assert(field(&got, "k") == text)
+    let plain = log.buffer().timestamps(false)
+    plain.info_with(&text, &[log.text("k", &text)])
+    for ch in &plain.lines()[0] { assert(ch >= ' ' && !(ch >= '\u{7f}' && ch <= '\u{9f}')) }
+}
+
+fn field(from: &json.Json, name: &str) -> str {
+    let value = from.get(name) else { return str("missing") }
+    return (value.as_str() else "no text").copy()
+}
