@@ -23,6 +23,28 @@ test "JSON with every control character can be read again" {
     for ch in &plain.lines()[0] { assert(ch >= ' ' && !(ch >= '\u{7f}' && ch <= '\u{9f}')) }
 }
 
+test "in JSON, a field called level, msg or time doesn't take their place" {
+    let l = log.buffer().json().fixed_time(0)
+    l.info_with(
+        "real",
+        &[log.kv("level", "error"), log.kv("msg", "forged"), log.kv("time", "never")],
+    )
+    let got = json.parse(&l.lines()[0]) else err {
+        assert(false, f"{err}")
+        return
+    }
+    assert(field(&got, "level") == "info" && field(&got, "msg") == "real")
+    assert(field(&got, "time") == "1970-01-01T00:00:00.000Z")
+    assert(field(&got, "fields.level") == "error" && field(&got, "fields.msg") == "forged")
+    assert(field(&got, "fields.time") == "never")
+    let untimed = log.buffer().json().timestamps(false)
+    untimed.info_with("real", &[log.kv("time", "12:00")])
+    assert(
+        untimed.lines()[0] == "{\"level\":\"info\",\"msg\":\"real\",\"time\":\"12:00\"}",
+        untimed.lines()[0].copy(),
+    )
+}
+
 fn field(from: &json.Json, name: &str) -> str {
     let value = from.get(name) else { return str("missing") }
     return (value.as_str() else "no text").copy()

@@ -42,6 +42,7 @@ fn main() {
 - Levels: `Level.Debug`, `Level.Info`, `Level.Warn`, `Level.Error`, `Level.parse`, and `.level_from_env("LOG_LEVEL")`.
 - Custom sinks: `Logger.stdout()`, `Logger.custom(fn)`, `Logger.silent()`, `.sync()`, `.write_errors()`, `.last_error()`.
 - Formatting: custom `Palette`, `.timestamps(false)`, `.fixed_time(ms)` for deterministic tests, and `.format_line(...)`.
+- In JSON, a field called `level`, `msg` or `time` is written as `fields.level`, `fields.msg` or `fields.time`, so that it can't be read in place of the real ones.
 
 ## License
 

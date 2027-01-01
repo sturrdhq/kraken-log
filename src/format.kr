@@ -139,7 +139,16 @@ pub fn format_json(record: &Record) -> str {
 
     for field in &record.fields {
         out.push(',')
-        push_json_string(&mut out, &field.key)
+        // A field with the name of one of the three above would be read in its place, as in `log.kv("level", "error")`
+        // on an info line. It gets the name `fields.level` instead.
+        let taken = field.key == "level" ||
+            field.key == "msg" ||
+            (field.key == "time" && record.time_ms.is_some())
+        if taken {
+            push_json_string(&mut out, &f"fields.{field.key}")
+        } else {
+            push_json_string(&mut out, &field.key)
+        }
         out.push(':')
         push_json_value(&mut out, &field.value)
     }
