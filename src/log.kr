@@ -201,6 +201,9 @@ pub struct Logger {
     /// Creates a child logger with one additional key-value context field sharing the same sink.
     ///
     /// ```kraken
+    /// import "log"
+    ///
+    /// let logger = log.new()
     /// let req_log = logger.with_kv("request_id", "req-99")
     /// req_log.info("handled")
     /// ```
