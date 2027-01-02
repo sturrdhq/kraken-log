@@ -17,8 +17,11 @@ struct SinkState {
     target: Target
     write_errors: int
     last_error: str?
-    /// The last line may have got only halfway into the file, for example because the disk is full.
+    /// The last line got only halfway into the file, for example because the disk is full.
     is_cut: bool
+    /// The file, and how long it has to be after all lines so far.
+    path: str
+    size: int
 
     fn write_line(&mut self, line: &str) {
         when &mut self.target {
@@ -30,9 +33,13 @@ struct SinkState {
                 file.write_str(&with_nl) else err {
                     self.write_errors += 1
                     self.last_error = err
-                    self.is_cut = true
+                    // If nothing of the line is there, the next one needs no line end before it.
+                    let size = size_of(&self.path)
+                    self.is_cut = self.is_cut || size != self.size
+                    self.size = size
                     return
                 }
+                self.size += with_nl.len() as int
                 self.is_cut = false
             }
             Buffer(lines) { lines.push(line.copy()) }
@@ -99,7 +106,12 @@ pub struct Logger {
     /// Creates a logger that appends lines to a file on disk.
     pub fn file(path: &str) -> Logger fails str {
         let opened = try fs.open_append(path)
-        return from_target(Target.File(opened))
+        let logger = from_target(Target.File(opened))
+        logger.sink.with_lock(|sink| {
+            sink.path = path.copy()
+            sink.size = size_of(path)
+        })
+        return logger
     }
 
     /// Creates a logger that passes each formatted line to `writer`.
@@ -474,8 +486,20 @@ pub fn error_kv(message: &str, fields: &[Field]) {
     Logger.new().auto_color().error_with(message, fields)
 }
 
+fn size_of(path: &str) -> int {
+    let info = fs.metadata(path) else _ { return -1 }
+    return info.size
+}
+
 fn from_target(target: Target) -> Logger {
-    let state = SinkState(target: target, write_errors: 0, last_error: none, is_cut: false)
+    let state = SinkState(
+        target: target,
+        write_errors: 0,
+        last_error: none,
+        is_cut: false,
+        path: "",
+        size: 0,
+    )
     return Logger(
         min_level: Level.Info,
         out_format: Format.Text,
