@@ -33,9 +33,10 @@ struct SinkState {
                 file.write_str(&with_nl) else err {
                     self.write_errors += 1
                     self.last_error = err
-                    // If nothing of the line is there, the next one needs no line end before it.
+                    // Some disks report an error, although the whole line is there. If nothing of it or all of it is in the file, the
+                    // next one needs no line end before it.
                     let size = size_of(&self.path)
-                    self.is_cut = self.is_cut || size != self.size
+                    if size != self.size { self.is_cut = size != self.size + with_nl.len() as int }
                     self.size = size
                     return
                 }
