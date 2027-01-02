@@ -1,8 +1,10 @@
 [package]
 name = "log"
-version = "0.2.2"
+version = "0.2.3"
+description = "Logs with levels and fields, in color for people or as JSON for programs"
+license = "MIT"
 edition = "2026"
-kraken = "0.7"
+kraken = "0.9"
 
 [dependencies]
 colors = { git = "github.com/sturrdhq/kraken-colors", version = "1.0.0" }

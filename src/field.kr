@@ -72,13 +72,13 @@ pub fn kv[T](key: &str, value: T) -> Field {
     let parsed = jmod.parse(&raw) else _ {
         return Field.text(key, &raw)
     }
-    return when parsed {
+    return when parsed.kind() {
         Null { Field.null(key) }
         Bool(b) { Field.bool(key, b) }
         Int(n) { Field.int(key, n) }
         BigInt(_) { Field.text(key, &raw) }
         Num(n) { Field.float(key, n) }
-        Str(s) { Field.text(key, &s) }
+        Str(s) { Field.text(key, s) }
         Array(_) | Object(_) { Field.text(key, &raw) }
     }
 }
