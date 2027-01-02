@@ -49,3 +49,18 @@ fn field(from: &json.Json, name: &str) -> str {
     let value = from.get(name) else { return str("missing") }
     return (value.as_str() else "no text").copy()
 }
+
+test "the two line ends of Unicode stay inside the line" {
+    let text = "a\u{2028}b\u{2029}c\u{2027}d\u{20a8}e"
+    let plain = log.buffer().timestamps(false)
+    plain.info_with(text, &[log.text("k", text)])
+    let want = "a\\u2028b\\u2029c\u{2027}d\u{20a8}e"
+    assert(plain.lines()[0] == f"INFO  {want} k=\"{want}\"", plain.lines()[0].copy())
+    let l = log.buffer().json()
+    l.info(text)
+    let got = json.parse(&l.lines()[0]) else err {
+        assert(false, f"{err}")
+        return
+    }
+    assert(field(&got, "msg") == text)
+}

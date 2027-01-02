@@ -17,17 +17,23 @@ struct SinkState {
     target: Target
     write_errors: int
     last_error: str?
+    /// The last line may have got only halfway into the file, for example because the disk is full.
+    is_cut: bool
 
     fn write_line(&mut self, line: &str) {
         when &mut self.target {
             Stderr { os.eprint(line) }
             Stdout { print(line) }
             File(file) {
-                let with_nl = f"{line}\n"
+                // After a line that was cut, the next one begins on its own line.
+                let with_nl = self.is_cut ? f"\n{line}\n" : f"{line}\n"
                 file.write_str(&with_nl) else err {
                     self.write_errors += 1
                     self.last_error = err
+                    self.is_cut = true
+                    return
                 }
+                self.is_cut = false
             }
             Buffer(lines) { lines.push(line.copy()) }
             Callback(writer) { writer(line) }
@@ -469,7 +475,7 @@ pub fn error_kv(message: &str, fields: &[Field]) {
 }
 
 fn from_target(target: Target) -> Logger {
-    let state = SinkState(target: target, write_errors: 0, last_error: none)
+    let state = SinkState(target: target, write_errors: 0, last_error: none, is_cut: false)
     return Logger(
         min_level: Level.Info,
         out_format: Format.Text,
