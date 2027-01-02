@@ -3,7 +3,7 @@ format = 1
 
 [[library]]
 git = "github.com/sturrdhq/kraken-colors"
-version = "1.0.0"
-commit = "7ce055894717dd1b012b79dac26d80aaafc49f7f"
-checksum = "sha256:5577bab70a1868351b68ab8ec1f2683ae357e65096fcfab7596961a178c881ea"
+version = "1.0.1"
+commit = "397b5e33e04ce45447ad255290c0641fcf1715dd"
+checksum = "sha256:35a593d70d57bad2470bc3662f6c78b5e86bfe3d5af7b1b867d8556e1b475dc3"
 uses = []
